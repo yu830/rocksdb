@@ -570,6 +570,11 @@ class ReadOnlyMemTable {
 
   bool IsMarkedForFlush() const { return marked_for_flush_.LoadRelaxed(); }
 
+  // The output of a MemPurge holds data that is already purged.
+  // REQUIRES: called before the memtable is added to the imm list.
+  void MarkMemPurgeOutput() { mempurge_output_ = true; }
+  bool IsMemPurgeOutput() const { return mempurge_output_; }
+
  protected:
   friend class MemTableList;
 
@@ -578,6 +583,7 @@ class ReadOnlyMemTable {
   // These are used to manage memtable flushes to storage
   bool flush_in_progress_{false};  // started the flush
   bool flush_completed_{false};    // finished the flush
+  bool mempurge_output_{false};
   uint64_t file_number_{0};
 
   // The updates to be applied to the transaction log when this
