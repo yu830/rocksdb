@@ -373,10 +373,15 @@ struct AdvancedColumnFamilyOptions {
   // in-memory rewrite: the immutable memtables are merged into one memtable
   // that keeps only what a flush would write (dropping, for example,
   // overwritten values and SingleDelete/value pairs), and it stays in the
-  // immutable list until a later flush. Not supported with atomic_flush or
-  // with a WriteBufferManager that limits memory, and memtables that cannot be
+  // immutable list until a later flush. Not supported with a
+  // WriteBufferManager that limits memory, and memtables that cannot be
   // sampled (representations other than skip list, or from
-  // IngestWriteBatchWithIndex()) are always flushed.
+  // IngestWriteBatchWithIndex()) are always flushed. With atomic_flush, a full
+  // memtable that can be mempurged is switched without the other column
+  // families, since a mempurge writes nothing to storage, if the column family
+  // then holds fewer than max_write_buffer_number immutable memtables. If it is
+  // not mempurged, the next writes to its column family start an atomic flush
+  // of all column families, which writes the purged memtables too.
   // At every flush triggered by a full memtable, if no other flush of the
   // column family is running or pending, the useful payload (total bytes minus
   // garbage bytes) of the memtables is estimated by sampling. The flush is

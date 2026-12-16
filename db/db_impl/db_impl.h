@@ -4690,6 +4690,13 @@ class DBImpl : public DB
   // installed to MANIFEST first.
   InstrumentedCondVar atomic_flush_install_cv_;
 
+  // Under atomic flush, the number of flush jobs that picked the memtables of
+  // one column family to mempurge them (see ScheduleFlushes()). An atomic
+  // flush waits for them before it picks memtables, so that it takes their
+  // output, or their input if they did not mempurge, not only newer memtables.
+  // Protected by mutex_; changes signal atomic_flush_install_cv_.
+  int num_running_mempurge_jobs_ = 0;
+
   bool wal_in_db_path_ = false;
   std::atomic<uint64_t> max_total_wal_size_;
 

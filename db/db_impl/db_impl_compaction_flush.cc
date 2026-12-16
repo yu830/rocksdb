@@ -316,9 +316,14 @@ Status DBImpl::FlushMemTableToOutputFile(
                      job_context->job_id, s.ToString().c_str());
   }
 
+  // Under atomic flush, this job only mempurges (see ScheduleFlushes()).
+  const bool mempurge_job = s.ok() && immutable_db_options_.atomic_flush;
   if (s.ok()) {
     flush_job.PickMemTable();
     need_cancel = true;
+    if (mempurge_job) {
+      ++num_running_mempurge_jobs_;
+    }
   }
   TEST_SYNC_POINT_CALLBACK(
       "DBImpl::FlushMemTableToOutputFile:AfterPickMemtables", &flush_job);
@@ -421,13 +426,26 @@ Status DBImpl::FlushMemTableToOutputFile(
                                       /*rollback_succeeding_memtables=*/false);
     flush_job.Cancel();
   }
+  bool left_for_atomic_flush = false;
+  if (mempurge_job) {
+    --num_running_mempurge_jobs_;
+    atomic_flush_install_cv_.SignalAll();
+    if (s.IsTryAgain()) {
+      // The memtables were not mempurged and stay in the immutable list. The
+      // next writes to the column family start an atomic flush of all column
+      // families, which takes them.
+      cfd->mem()->MarkForFlush();
+      left_for_atomic_flush = true;
+      s = Status::OK();
+    }
+  }
 
   if (s.ok() && !prepared_blob_memtable_ids.empty()) {
     cfd->blob_partition_manager()->CommitFlushedGenerations(
         cfd->imm()->GetEarliestMemTableID());
   }
 
-  if (s.ok()) {
+  if (s.ok() && !left_for_atomic_flush) {
     InstallSuperVersionAndScheduleWork(cfd, superversion_context,
                                        /*defer_snapshot_refresh=*/false);
     if (made_progress) {
@@ -488,7 +506,7 @@ Status DBImpl::FlushMemTableToOutputFile(
   }
   // If flush ran smoothly and no mempurge happened
   // install new SST file path.
-  if (s.ok() && (!switched_to_mempurge)) {
+  if (s.ok() && !switched_to_mempurge && !left_for_atomic_flush) {
     // may temporarily unlock and lock the mutex.
     NotifyOnFlushCompleted(cfd, mutable_cf_options,
                            flush_job.GetCommittedFlushJobsInfo());
@@ -678,6 +696,14 @@ Status DBImpl::AtomicFlushMemTablesToOutputFiles(
       bg_flush_args[0].flush_reason_ == FlushReason::kErrorRecovery ||
       bg_flush_args[0].flush_reason_ == FlushReason::kErrorRecoveryRetryFlush;
   bool skip_set_bg_error = false;
+
+  // Pick the output of a running mempurge job, or its input if it does not
+  // mempurge, rather than only memtables newer than those it picked.
+  while (num_running_mempurge_jobs_ > 0) {
+    TEST_SYNC_POINT(
+        "DBImpl::AtomicFlushMemTablesToOutputFiles:WaitForMemPurge");
+    atomic_flush_install_cv_.Wait();
+  }
 
   if (s.ok() && !error_handler_.GetBGError().ok() &&
       error_handler_.IsBGWorkStopped() && !flush_for_recovery) {

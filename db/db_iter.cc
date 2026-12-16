@@ -180,7 +180,6 @@ DBIter::DBIter(Env* _env, const ReadOptions& read_options,
       // can mempurge (see FlushJob::MemPurgeDecider()), the triggers wait for a
       // quarter of a write buffer of new data.
       if (mutable_cf_options.experimental_mempurge_threshold > 0.0 &&
-          !ioptions.atomic_flush &&
           !(ioptions.write_buffer_manager &&
             ioptions.write_buffer_manager->enabled()) &&
           ioptions.memtable_factory->IsInstanceOf(

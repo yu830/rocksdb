@@ -274,11 +274,12 @@ Status FlushJob::Run(LogsWithPrepTracker* prep_tracker, FileMetaData* file_meta,
   // MemPurge commits without a MANIFEST write, so another flush in flight could
   // commit the purged memtables as persisted, or the MemPurge commit could drop
   // that flush's output. A newer memtable would also make the MemPurge fall
-  // back to a flush at its end.
+  // back to a flush at its end. Under atomic flush, only a job that flushes one
+  // column family by itself (see DBImpl::ScheduleFlushes()) mempurges.
   bool mempurge =
       (mempurge_threshold > 0.0) &&
       (flush_reason_ == FlushReason::kWriteBufferFull) && (!mems_.empty()) &&
-      !(db_options_.atomic_flush) &&
+      (!db_options_.atomic_flush || write_manifest_) &&
       lossless_cast<size_t>(cfd_->imm()->NumNotFlushed()) == mems_.size();
   if (mempurge) {
     // The decider only reads the picked immutable memtables, so it runs
@@ -320,6 +321,11 @@ Status FlushJob::Run(LogsWithPrepTracker* prep_tracker, FileMetaData* file_meta,
   if (mempurge_s.ok()) {
     base_->Unref();
     s = Status::OK();
+  } else if (db_options_.atomic_flush && write_manifest_) {
+    // Writing these memtables alone would persist this column family ahead of
+    // the others, so they stay for an atomic flush of all column families.
+    base_->Unref();
+    s = Status::TryAgain("Memtables left for an atomic flush");
   } else {
     // This will release and re-acquire the mutex.
     s = WriteLevel0Table();
@@ -345,9 +351,8 @@ Status FlushJob::Run(LogsWithPrepTracker* prep_tracker, FileMetaData* file_meta,
     cfd_->imm()->RollbackMemtableFlush(
         mems_, /*rollback_succeeding_memtables=*/!db_options_.atomic_flush);
   } else if (write_manifest_) {
-    assert(!db_options_.atomic_flush);
-    if (!db_options_.atomic_flush &&
-        flush_reason_ != FlushReason::kErrorRecovery &&
+    assert(!db_options_.atomic_flush || mempurge_s.ok());
+    if (flush_reason_ != FlushReason::kErrorRecovery &&
         flush_reason_ != FlushReason::kErrorRecoveryRetryFlush &&
         error_handler && !error_handler->GetBGError().ok() &&
         error_handler->IsBGWorkStopped()) {
