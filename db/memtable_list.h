@@ -459,6 +459,11 @@ class MemTableList {
 
   bool HasFlushRequested() { return flush_requested_; }
 
+  // True while a thread in TryInstallMemtableFlushResults() commits flush
+  // results. It may have released the db mutex, and it also commits the
+  // results that other threads complete meanwhile.
+  bool IsCommitInProgress() const { return commit_in_progress_; }
+
   // Returns true if a trim history should be scheduled and the caller should
   // be the one to schedule it
   bool MarkTrimHistoryNeeded() {
