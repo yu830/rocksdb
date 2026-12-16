@@ -4606,6 +4606,18 @@ bool DBImpl::EnqueuePendingFlush(const FlushRequest& flush_req) {
       ++unscheduled_flushes_;
       flush_queue_.push_back(flush_req);
       enqueued = true;
+    } else if (cfd->queued_for_flush() &&
+               flush_req.flush_reason != FlushReason::kWriteBufferFull &&
+               !IsRecoveryFlush(flush_req.flush_reason)) {
+      // A queued flush of full memtables can become a MemPurge, which writes
+      // no SST. It takes the reason of this request, which needs one.
+      for (FlushRequest& queued : flush_queue_) {
+        if (!queued.atomic_flush &&
+            queued.cfd_to_max_mem_id_to_persist.begin()->first == cfd &&
+            queued.flush_reason == FlushReason::kWriteBufferFull) {
+          queued.flush_reason = flush_req.flush_reason;
+        }
+      }
     }
   } else {
     if (flush_req.flush_reason == FlushReason::kWriteBufferManager &&

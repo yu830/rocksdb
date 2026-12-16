@@ -165,9 +165,9 @@ class ReadOnlyMemTable {
   //
   // REQUIRES: external synchronization to prevent simultaneous
   // operations on the same MemTable (unless this Memtable is immutable).
-  // REQUIRES: SkipList memtable representation. This function is not
-  // implemented for any other type of memtable representation (vectorrep,
-  // hashskiplist,...).
+  // REQUIRES: at least one point entry, and a SkipList or sorted hash memtable
+  // representation. This function is not implemented for any other type of
+  // memtable representation (vectorrep, hashskiplist,...).
   virtual void UniqueRandomSample(const uint64_t& target_sample_size,
                                   std::unordered_set<const char*>* entries) = 0;
 
@@ -677,7 +677,9 @@ class MemTable final : public ReadOnlyMemTable {
                           std::unordered_set<const char*>* entries) override {
     // TODO(bjlemaire): at the moment, only supported by skiplistrep.
     // Extend it to all other memtable representations.
-    table_->UniqueRandomSample(NumEntries(), target_sample_size, entries);
+    // table_ holds the point entries; range deletions are kept separately.
+    table_->UniqueRandomSample(NumEntries() - NumRangeDeletion(),
+                               target_sample_size, entries);
   }
 
   // This method heuristically determines if the memtable should continue to
